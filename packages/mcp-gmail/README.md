@@ -2,7 +2,7 @@
 
 A Model Context Protocol (MCP) server for Gmail integration in Claude Desktop with auto authentication support. This server enables AI assistants to manage Gmail through natural language interactions.
 
-> This package is maintained by [Monsoft Solutions](https://monsoftsolutions.com), a software development company specializing in AI-powered solutions and developer tools. This is a fork and enhancement of the original work by [@gongrzhe](https://github.com/gongrzhe).
+> This is a personal fork maintained by `dvdjg`, based on the upstream [Monsoft Solutions model-context-protocols repository](https://github.com/monsoft-solutions/model-context-protocols). It preserves the upstream project and original work by [@gongrzhe](https://github.com/gongrzhe) under the included MIT license.
 
 ![](https://badge.mcpx.dev?type=server 'MCP Server')
 [![smithery badge](https://smithery.ai/badge/@gongrzhe/server-gmail-autoauth-mcp)](https://smithery.ai/server/@gongrzhe/server-gmail-autoauth-mcp)
@@ -23,6 +23,11 @@ A Model Context Protocol (MCP) server for Gmail integration in Claude Desktop wi
 - Simple OAuth2 authentication flow with auto browser launch
 - Support for both Desktop and Web application credentials
 - Global credential storage for convenience
+- Thread-aware replies and reply-all using Gmail `threadId`, `In-Reply-To`, and `References` headers
+- Forwarding with original attachments, optional custom subject, and added attachments
+- Send and draft HTML or plain-text messages with local-path or Base64 attachments
+- List and download attachments; inspect message threads and reply headers for functional test evidence
+- Draft lifecycle tools including list, send, delete, and subject editing
 
 ## Installation & Authentication
 
@@ -81,6 +86,24 @@ The authentication process will:
 > - After successful authentication, credentials are stored globally in `~/.gmail-mcp/` and can be used from any directory
 > - Both Desktop app and Web application credentials are supported
 > - For Web application credentials, make sure to add `http://localhost:3000/oauth2callback` to your authorized redirect URIs
+
+### Use this fork from source
+
+The functional-testing extensions in this repository can be run directly from the fork without publishing a package to npm. From the repository root, install the workspace dependencies and build the Gmail MCP package:
+
+```bash
+npm install
+npm run build --workspace=packages/mcp-gmail
+```
+
+For OpenCode or another local MCP client, point `command` to `node` and `args` to `<absolute-path-to-repository>/packages/mcp-gmail/dist/index.js`. Set `GMAIL_OAUTH_PATH` and `GMAIL_CREDENTIALS_PATH` to files in the local user's `~/.gmail-mcp/` directory. The OAuth files must be created separately for each account and computer; never commit them.
+
+PowerShell equivalent from the repository root:
+
+```powershell
+npm install
+npm run build --workspace=packages/mcp-gmail
+```
 
 ### Configure in Claude Desktop
 
@@ -492,25 +515,33 @@ For support, feature requests, or bug reports, please open an issue on our [GitH
 
 [Monsoft Solutions](https://monsoftsolutions.com) is a software development company that specializes in creating AI-powered solutions and developer tools. We focus on building robust, scalable, and user-friendly applications that help developers and businesses leverage the power of artificial intelligence.
 
-## TODO: Additional Gmail Tools
+## Additional Gmail Tools: Implementation Status
 
-The following Gmail API tools are planned for future implementation:
+The following tools were added in this fork for functional testing. The original roadmap entries remain listed below; unfinished entries are explicitly marked as planned.
 
 ### Attachment Management
 
-- `download_attachment` - Download email attachments
-- `upload_attachment` - Add attachments to draft emails
+- ✅ `gmail_send_email` and `gmail_draft_email` - Add attachments from a local path or Base64 data
+- ✅ `gmail_list_attachments` - List attachment IDs, filenames, MIME types, and sizes
+- ✅ `gmail_download_attachment` - Download one attachment to a local path
+- ✅ `gmail_download_all_attachments` - Download all message attachments to a directory
+- ⏳ `upload_attachment` - Standalone Gmail attachment upload endpoint; sending/drafting with attachments is implemented.
 
 ### Thread Management
 
-- `get_thread` - Retrieve an entire email conversation thread
-- `modify_thread` - Apply labels or actions to all emails in a thread
+- ✅ `gmail_get_thread` - Retrieve thread messages and, optionally, decoded bodies
+- ✅ `gmail_reply_to_email` - Reply in the existing thread with proper threading headers
+- ✅ `gmail_reply_all_email` - Reply to all original recipients while preserving the thread
+- ✅ `gmail_forward_email` - Forward a message and optionally retain its attachments
+- ⏳ `modify_thread` - Apply labels or actions to every message in a thread.
 
 ### Draft Management
 
-- `update_draft` - Modify an existing draft email
-- `delete_draft` - Remove a draft email
-- `list_drafts` - Get all saved draft emails
+- ✅ `gmail_update_draft_subject` - Edit an existing draft subject without sending it
+- ✅ `gmail_delete_draft` - Remove a draft email
+- ✅ `gmail_list_drafts` - Get saved draft IDs and thread IDs
+- ✅ `gmail_send_draft` - Send a saved draft
+- ⏳ Full `gmail_update_draft` editing of body, recipients, and attachments remains planned; subject editing is implemented.
 
 ### Label Management
 

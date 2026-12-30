@@ -1,12 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
-import { EmailOperationsTool } from './email-operations.js';
 import { SearchOperationsTool } from './search-operations.js';
 import { LabelOperationsTool } from './label-operations.js';
 import { MessageManagementTool } from './message-management.js';
 import { BatchOperationsTool } from './batch-operations.js';
 import { SettingsManagementTool } from './settings-management.js';
+import { FunctionalEmailTool } from './functional-operations.js';
 
 /**
  * Register Gmail tools with the MCP server
@@ -15,14 +15,21 @@ import { SettingsManagementTool } from './settings-management.js';
  * @param oauth2Client - The authenticated OAuth2 client
  */
 export function registerTools(server: McpServer, oauth2Client: OAuth2Client): void {
-    const emailOperations = new EmailOperationsTool(oauth2Client);
+    const functionalEmail = new FunctionalEmailTool(oauth2Client);
     const searchOperations = new SearchOperationsTool(oauth2Client);
     const labelOperations = new LabelOperationsTool(oauth2Client);
     const messageManagement = new MessageManagementTool(oauth2Client);
     const batchOperations = new BatchOperationsTool(oauth2Client);
     const settingsManagement = new SettingsManagementTool(oauth2Client);
 
-    // Email Operations
+    // Email Operations with thread-aware replies, forwarding and attachments
+    const attachmentSchema = z.object({
+        path: z.string().optional().describe('Local file path to attach'),
+        base64: z.string().optional().describe('Base64-encoded attachment content'),
+        contentBase64: z.string().optional().describe('Alias of base64 for attachment content'),
+        filename: z.string().optional().describe('Attachment filename (optional when path is provided)'),
+        mimeType: z.string().optional().describe('Attachment MIME type (optional; inferred from filename)'),
+    });
 
     // Send Email
     server.tool(
@@ -30,12 +37,15 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
         {
             to: z.array(z.string()).describe('List of recipient email addresses'),
             subject: z.string().describe('Email subject'),
-            body: z.string().describe('Email body content'),
+            body: z.string().describe('Email body content (plain text unless isHtml is true)'),
             cc: z.array(z.string()).optional().describe('List of CC recipients'),
             bcc: z.array(z.string()).optional().describe('List of BCC recipients'),
+            htmlBody: z.string().optional().describe('Optional HTML body; sent with a plain-text alternative'),
+            isHtml: z.boolean().optional().describe('Treat body as HTML instead of plain text'),
+            attachments: z.array(attachmentSchema).optional().describe('Files to attach; each item needs path or base64'),
         },
         async (params) => {
-            return await emailOperations.handleEmailAction('send', params);
+            return await functionalEmail.sendEmail(params);
         },
     );
 
@@ -45,12 +55,15 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
         {
             to: z.array(z.string()).describe('List of recipient email addresses'),
             subject: z.string().describe('Email subject'),
-            body: z.string().describe('Email body content'),
+            body: z.string().describe('Email body content (plain text unless isHtml is true)'),
             cc: z.array(z.string()).optional().describe('List of CC recipients'),
             bcc: z.array(z.string()).optional().describe('List of BCC recipients'),
+            htmlBody: z.string().optional().describe('Optional HTML body'),
+            isHtml: z.boolean().optional().describe('Treat body as HTML instead of plain text'),
+            attachments: z.array(attachmentSchema).optional().describe('Files to attach; each item needs path or base64'),
         },
         async (params) => {
-            return await emailOperations.handleEmailAction('draft', params);
+            return await functionalEmail.createDraft(params);
         },
     );
 
@@ -61,8 +74,130 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
             messageId: z.string().describe('ID of the email message to retrieve'),
         },
         async (params) => {
-            return await emailOperations.readEmail(params.messageId);
+            return await functionalEmail.readEmail(params.messageId);
         },
+    );
+
+    server.tool(
+        'gmail_reply_to_email',
+        {
+            messageId: z.string().describe('ID of the message to reply to'),
+            body: z.string().describe('Reply body content'),
+            replyAll: z.boolean().optional().describe('Reply to all original recipients (To and Cc)'),
+            subject: z.string().optional().describe('Optional custom subject; otherwise a Re: subject is created'),
+            htmlBody: z.string().optional().describe('Optional HTML reply body'),
+            to: z.array(z.string()).optional().describe('Optional To override; default is original Reply-To or From'),
+            cc: z.array(z.string()).optional().describe('Optional additional CC recipients'),
+            bcc: z.array(z.string()).optional().describe('Optional BCC recipients'),
+            quoteOriginal: z.boolean().optional().describe('Include quoted original message in the reply'),
+            attachments: z.array(attachmentSchema).optional().describe('Files to attach'),
+        },
+        async (params) => functionalEmail.replyToEmail(params),
+    );
+
+    server.tool(
+        'gmail_reply_all_email',
+        {
+            messageId: z.string().describe('ID of the message to reply to'),
+            body: z.string().describe('Reply body content'),
+            subject: z.string().optional().describe('Optional custom subject; otherwise a Re: subject is created'),
+            htmlBody: z.string().optional().describe('Optional HTML reply body'),
+            to: z.array(z.string()).optional().describe('Optional To override'),
+            cc: z.array(z.string()).optional().describe('Optional additional CC recipients'),
+            bcc: z.array(z.string()).optional().describe('Optional BCC recipients'),
+            quoteOriginal: z.boolean().optional().describe('Include quoted original message in the reply'),
+            attachments: z.array(attachmentSchema).optional().describe('Files to attach'),
+        },
+        async (params) => functionalEmail.replyToEmail({ ...params, replyAll: true }),
+    );
+
+    server.tool(
+        'gmail_forward_email',
+        {
+            messageId: z.string().describe('ID of the message to forward'),
+            to: z.array(z.string()).describe('Forward recipients'),
+            cc: z.array(z.string()).optional().describe('Optional CC recipients'),
+            bcc: z.array(z.string()).optional().describe('Optional BCC recipients'),
+            body: z.string().optional().describe('Optional text added before the forwarded message'),
+            htmlBody: z.string().optional().describe('Optional HTML body for the forward'),
+            subject: z.string().optional().describe('Optional custom subject; otherwise an Fwd: subject is created'),
+            includeOriginalAttachments: z.boolean().optional().describe('Copy original attachments; defaults to true'),
+            quoteOriginal: z.boolean().optional().describe('Include original headers and body; defaults to true'),
+            attachments: z.array(attachmentSchema).optional().describe('Additional files to attach'),
+        },
+        async (params) => functionalEmail.forwardEmail(params),
+    );
+
+    server.tool('gmail_get_profile', {}, async () => {
+        const profile = await functionalEmail.getProfile();
+        return {
+            content: [{
+                type: 'text' as const,
+                text: `Email: ${profile.emailAddress || ''}\nMessages total: ${profile.messagesTotal || 0}\nThreads total: ${profile.threadsTotal || 0}`,
+            }],
+        };
+    });
+
+    server.tool(
+        'gmail_get_thread',
+        {
+            threadId: z.string().describe('Gmail thread ID'),
+            includeBody: z.boolean().optional().describe('Include decoded message text/HTML in the result'),
+        },
+        async (params) => functionalEmail.getThread(params),
+    );
+
+    server.tool(
+        'gmail_list_attachments',
+        { messageId: z.string().describe('ID of the email message') },
+        async (params) => functionalEmail.listAttachments(params.messageId),
+    );
+
+    server.tool(
+        'gmail_download_attachment',
+        {
+            messageId: z.string().describe('ID of the email message'),
+            attachmentId: z.string().describe('Attachment ID from gmail_list_attachments or gmail_read_email'),
+            outputPath: z.string().optional().describe('File path to save the attachment; defaults to ~/.gmail-mcp/downloads/<messageId>/<filename>'),
+            filename: z.string().optional().describe('Optional filename override when saving'),
+        },
+        async (params) => functionalEmail.downloadAttachment(params),
+    );
+
+    server.tool(
+        'gmail_download_all_attachments',
+        {
+            messageId: z.string().describe('ID of the email message'),
+            outputDir: z.string().optional().describe('Directory to save attachments; defaults to ~/.gmail-mcp/downloads/<messageId>'),
+        },
+        async (params) => functionalEmail.downloadAllAttachments(params),
+    );
+
+    server.tool(
+        'gmail_list_drafts',
+        { maxResults: z.number().optional().describe('Maximum number of drafts to list') },
+        async (params) => functionalEmail.listDrafts(params.maxResults),
+    );
+
+    server.tool(
+        'gmail_send_draft',
+        { draftId: z.string().describe('ID of the draft to send') },
+        async (params) => functionalEmail.sendDraft(params.draftId),
+    );
+
+    server.tool(
+        'gmail_delete_draft',
+        { draftId: z.string().describe('ID of the draft to delete') },
+        async (params) => functionalEmail.deleteDraft(params.draftId),
+    );
+
+    server.tool(
+        'gmail_update_draft_subject',
+        {
+            draftId: z.string().describe('ID of the draft whose subject should be edited'),
+            subject: z.string().describe('New subject for the draft'),
+        },
+        async (params) => functionalEmail.updateDraftSubject(params.draftId, params.subject),
     );
 
     // Search Operations
