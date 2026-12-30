@@ -749,6 +749,77 @@ export class FunctionalEmailTool extends BaseGmailTool {
         }
     }
 
+    async inventoryAttachments(params: {
+        query?: string;
+        maxMessages?: number;
+        maxAttachments?: number;
+        includeSpamTrash?: boolean;
+    }) {
+        try {
+            const query = [params.query?.trim(), 'has:attachment'].filter(Boolean).join(' ');
+            const maxMessages = Math.min(Math.max(params.maxMessages ?? 1000, 1), 5000);
+            const maxAttachments = Math.min(Math.max(params.maxAttachments ?? 100, 1), 1000);
+            const search = await this.searchMessageIds(query, maxMessages, params.includeSpamTrash);
+            const inventory: Array<{
+                messageId: string;
+                threadId: string;
+                subject: string;
+                from: string;
+                date: string;
+                messageSizeBytes: number;
+                filename: string;
+                mimeType: string;
+                attachmentSizeBytes: number;
+            }> = [];
+
+            // Leer los mensajes en grupos acotados para no lanzar miles de peticiones concurrentes a Gmail.
+            for (let index = 0; index < search.messageIds.length; index += 8) {
+                const messageIds = search.messageIds.slice(index, index + 8);
+                const responses = await Promise.all(
+                    messageIds.map((id) =>
+                        this.gmail.users.messages.get({ userId: 'me', id, format: 'full' }),
+                    ),
+                );
+                for (const response of responses) {
+                    const message = response.data;
+                    const headers = getHeaders(message as { payload?: GmailMessagePart | null });
+                    const attachments = extractAttachments((message.payload as GmailMessagePart) || {});
+                    for (const attachment of attachments) {
+                        inventory.push({
+                            messageId: message.id || '',
+                            threadId: message.threadId || '',
+                            subject: headers.subject || '',
+                            from: headers.from || '',
+                            date: headers.date || '',
+                            messageSizeBytes: message.sizeEstimate || 0,
+                            filename: attachment.filename,
+                            mimeType: attachment.mimeType,
+                            attachmentSizeBytes: attachment.size,
+                        });
+                    }
+                }
+            }
+
+            inventory.sort((left, right) => right.attachmentSizeBytes - left.attachmentSizeBytes);
+            const returned = inventory.slice(0, maxAttachments);
+            const lines = [
+                `Attachment inventory for: ${query}`,
+                `Messages inspected: ${search.messageIds.length}${search.truncated ? ' (truncated by maxMessages)' : ''}`,
+                `Attachments found: ${inventory.length}`,
+                `Attachments returned: ${returned.length}${returned.length < inventory.length ? ' (truncated by maxAttachments)' : ''}`,
+                'Largest attachments first:',
+                ...(returned.length
+                    ? returned.map((item) =>
+                          `- ${item.attachmentSizeBytes} bytes | ${item.filename} | ${item.mimeType} | ${item.date} | ${item.from} | ${item.subject} | messageId=${item.messageId} | messageSize=${item.messageSizeBytes} bytes`,
+                      )
+                    : ['- No attachments found.']),
+            ];
+            return this.createResponse(lines.join('\n'));
+        } catch (error) {
+            this.handleError(error, 'inventory attachments');
+        }
+    }
+
     async exportMessages(params: {
         query: string;
         outputDir?: string;
@@ -805,6 +876,7 @@ export class FunctionalEmailTool extends BaseGmailTool {
         maxMessages?: number;
         includeSpamTrash?: boolean;
         labelId?: string;
+        includeAllMessages?: boolean;
     }) {
         try {
             const query = params.query.trim();
@@ -824,28 +896,41 @@ export class FunctionalEmailTool extends BaseGmailTool {
                 truncated: search.truncated,
                 resultSizeEstimate: search.resultSizeEstimate,
             });
-            const sampleIds = search.messageIds.slice(0, 20);
-            const sample = await Promise.all(
-                sampleIds.map(async (id) => {
-                    const response = await this.gmail.users.messages.get({
-                        userId: 'me',
-                        id,
-                        format: 'metadata',
-                        metadataHeaders: ['Subject', 'From', 'Date'],
-                    });
+            const displayedIds = params.includeAllMessages ? search.messageIds : search.messageIds.slice(0, 20);
+            const details: Array<{ line: string; sizeEstimate: number }> = [];
+            for (let index = 0; index < displayedIds.length; index += 8) {
+                const batch = displayedIds.slice(index, index + 8);
+                const responses = await Promise.all(
+                    batch.map((id) =>
+                        this.gmail.users.messages.get({
+                            userId: 'me',
+                            id,
+                            format: 'metadata',
+                            metadataHeaders: ['Subject', 'From', 'Date'],
+                        }),
+                    ),
+                );
+                for (let offset = 0; offset < responses.length; offset += 1) {
+                    const response = responses[offset];
+                    const id = batch[offset];
                     const headers = getHeaders(response.data as { payload?: GmailMessagePart | null });
-                    return `- ${id} | ${headers.date || ''} | ${headers.from || ''} | ${headers.subject || ''} | ${((response.data.sizeEstimate || 0) / (1024 * 1024)).toFixed(2)} MB`;
-                }),
-            );
+                    details.push({
+                        line: `- ${id} | ${headers.date || ''} | ${headers.from || ''} | ${headers.subject || ''} | ${((response.data.sizeEstimate || 0) / (1024 * 1024)).toFixed(2)} MB`,
+                        sizeEstimate: response.data.sizeEstimate || 0,
+                    });
+                }
+            }
+            const estimatedBytes = details.reduce((total, detail) => total + detail.sizeEstimate, 0);
             const lines = [
                 `Bulk action preview: ${params.action}`,
                 `Query: ${query}`,
                 `Estimated matches: ${search.resultSizeEstimate}`,
                 `Selected for this preview: ${search.messageIds.length}${search.truncated ? ' (truncated; increase maxMessages or narrow the query)' : ''}`,
+                `Estimated selected message size: ${estimatedBytes} bytes${params.includeAllMessages ? '' : ' (displayed sample only)'}`,
                 `Preview token (valid 10 minutes): ${token}`,
                 params.action === 'delete' ? 'Permanent deletion requires confirm=true and permanentDeleteConfirmation="PERMANENTLY_DELETE".' : 'Execution requires confirm=true.',
-                'Sample messages:',
-                ...(sample.length ? sample : ['- No messages matched.']),
+                params.includeAllMessages ? 'All selected messages:' : 'Sample messages (first 20):',
+                ...(details.length ? details.map((detail) => detail.line) : ['- No messages matched.']),
             ];
             return this.createResponse(lines.join('\n'));
         } catch (error) {

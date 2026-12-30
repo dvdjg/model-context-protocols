@@ -267,6 +267,17 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
     );
 
     server.tool(
+        'gmail_inventory_attachments',
+        {
+            query: z.string().optional().describe('Additional Gmail search terms, such as older_than:1y or category:promotions'),
+            maxMessages: z.number().optional().describe('Maximum matching messages to inspect; defaults to 1000 and is capped at 5000'),
+            maxAttachments: z.number().optional().describe('Maximum attachments to return, sorted largest first; defaults to 100 and is capped at 1000'),
+            includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash; defaults to false'),
+        },
+        async (params) => functionalEmail.inventoryAttachments(params),
+    );
+
+    server.tool(
         'gmail_export_messages',
         {
             query: z.string().describe('Gmail search query defining the messages to back up'),
@@ -287,6 +298,7 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
             maxMessages: z.number().optional().describe('Maximum messages included; defaults to 500 and is capped at 5000'),
             includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash in the search'),
             labelId: z.string().optional().describe('Required for add_label and remove_label actions'),
+            includeAllMessages: z.boolean().optional().describe('Return details for every selected message instead of only the first 20; may produce a large response'),
         },
         async (params) => functionalEmail.previewBulkAction(params),
     );

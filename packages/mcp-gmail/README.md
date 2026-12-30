@@ -29,6 +29,7 @@ A Model Context Protocol (MCP) server for Gmail integration in Claude Desktop wi
 - List and download attachments; inspect message threads and reply headers for functional test evidence
 - Draft lifecycle tools including list, send, delete, and subject editing
 - Search by Gmail category, relative age, labels, and message size; find large messages for review
+- Inventory attachment filenames, MIME types, sizes, and message metadata, sorted by attachment size
 - Export matching messages as raw `.eml` backups with a JSON manifest
 - Preview bulk archive/trash/label/delete operations before execution; permanent deletion requires an extra confirmation phrase
 - Apply labels to a whole Gmail thread and bulk mark/star messages selected by a reviewed query
@@ -552,8 +553,9 @@ The following tools were added in this fork for functional testing. The original
 ### Search, backups, and bulk operations
 
 - ✅ `gmail_find_large_emails` - Find large messages using Gmail's `larger:` search operator and show their sizes and headers.
+- ✅ `gmail_inventory_attachments` - Inspect attachment metadata across matching messages, sorted largest first. Defaults to 1,000 messages and 100 attachments; both limits can be raised within the tool caps.
 - ✅ `gmail_export_messages` - Export matching messages as raw `.eml` files with a `manifest.json`; MIME bodies and attachments remain in each EML.
-- ✅ `gmail_preview_bulk_action` - Preview exact message IDs and samples before bulk actions. The preview token expires after ten minutes.
+- ✅ `gmail_preview_bulk_action` - Preview exact message IDs and a sample before bulk actions; set `includeAllMessages: true` to list every selected message. The preview token expires after ten minutes.
 - ✅ `gmail_execute_bulk_action` - Archive, trash, add/remove labels, mark read/unread, star/unstar, or permanently delete a reviewed preview batch. Permanent deletion requires `confirm=true` and `permanentDeleteConfirmation="PERMANENTLY_DELETE"`.
 
 For commercial-mail cleanup, use a Gmail query such as `category:promotions older_than:30d` and inspect the preview before applying `trash`. Gmail categories are heuristic; the MCP does not classify messages as commercial or personal. Add sender exclusions or labels to the query to preserve known personal senders. Use Trash first for reversible cleanup; use permanent delete only when the reviewed selection is certain.
