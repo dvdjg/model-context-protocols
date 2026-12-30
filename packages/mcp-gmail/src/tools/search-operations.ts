@@ -12,12 +12,13 @@ export class SearchOperationsTool extends BaseGmailTool {
      * @returns The search results
      * @throws GmailApiError if the operation fails
      */
-    async searchEmails(query: string, maxResults: number = 10) {
+    async searchEmails(query: string, maxResults: number = 10, includeSpamTrash: boolean = false) {
         try {
             const response = await this.gmail.users.messages.list({
                 userId: 'me',
                 q: query,
                 maxResults: maxResults,
+                includeSpamTrash,
             });
 
             const messages = response.data.messages || [];
@@ -68,6 +69,12 @@ export class SearchOperationsTool extends BaseGmailTool {
         doesNotHaveWords?: string;
         minSize?: number;
         maxSize?: number;
+        largerBytes?: number;
+        smallerBytes?: number;
+        olderThan?: string;
+        newerThan?: string;
+        category?: 'primary' | 'social' | 'promotions' | 'updates' | 'forums';
+        includeSpamTrash?: boolean;
         labels?: string[];
         maxResults?: number;
     }) {
@@ -97,6 +104,18 @@ export class SearchOperationsTool extends BaseGmailTool {
 
             if (filters.beforeDate) {
                 queryParts.push(`before:${filters.beforeDate}`);
+            }
+
+            if (filters.olderThan) {
+                queryParts.push(`older_than:${filters.olderThan}`);
+            }
+
+            if (filters.newerThan) {
+                queryParts.push(`newer_than:${filters.newerThan}`);
+            }
+
+            if (filters.category) {
+                queryParts.push(`category:${filters.category}`);
             }
 
             // Attachment filter
@@ -138,6 +157,14 @@ export class SearchOperationsTool extends BaseGmailTool {
                 queryParts.push(`smaller:${filters.maxSize}m`); // Size in MB
             }
 
+            if (filters.largerBytes) {
+                queryParts.push(`larger:${Math.floor(filters.largerBytes)}`);
+            }
+
+            if (filters.smallerBytes) {
+                queryParts.push(`smaller:${Math.floor(filters.smallerBytes)}`);
+            }
+
             // Label filters
             if (filters.labels && filters.labels.length > 0) {
                 filters.labels.forEach((label) => {
@@ -149,7 +176,7 @@ export class SearchOperationsTool extends BaseGmailTool {
             const query = queryParts.join(' ');
 
             // Use existing search emails method with the constructed query
-            return await this.searchEmails(query, filters.maxResults);
+            return await this.searchEmails(query, filters.maxResults, filters.includeSpamTrash);
         } catch (error) {
             this.handleError(error, 'search emails with filters');
         }

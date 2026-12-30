@@ -28,6 +28,12 @@ A Model Context Protocol (MCP) server for Gmail integration in Claude Desktop wi
 - Send and draft HTML or plain-text messages with local-path or Base64 attachments
 - List and download attachments; inspect message threads and reply headers for functional test evidence
 - Draft lifecycle tools including list, send, delete, and subject editing
+- Search by Gmail category, relative age, labels, and message size; find large messages for review
+- Export matching messages as raw `.eml` backups with a JSON manifest
+- Preview bulk archive/trash/label/delete operations before execution; permanent deletion requires an extra confirmation phrase
+- Apply labels to a whole Gmail thread and bulk mark/star messages selected by a reviewed query
+- Manage Gmail filters, forwarding addresses, automatic forwarding, and labels (Gmail's folder model)
+- Manage multiple accounts through separate, isolated MCP server instances with distinct OAuth token files
 
 ## Installation & Authentication
 
@@ -533,7 +539,7 @@ The following tools were added in this fork for functional testing. The original
 - ✅ `gmail_reply_to_email` - Reply in the existing thread with proper threading headers
 - ✅ `gmail_reply_all_email` - Reply to all original recipients while preserving the thread
 - ✅ `gmail_forward_email` - Forward a message and optionally retain its attachments
-- ⏳ `modify_thread` - Apply labels or actions to every message in a thread.
+- ✅ `gmail_modify_thread` - Add or remove labels across every message in a thread.
 
 ### Draft Management
 
@@ -542,6 +548,51 @@ The following tools were added in this fork for functional testing. The original
 - ✅ `gmail_list_drafts` - Get saved draft IDs and thread IDs
 - ✅ `gmail_send_draft` - Send a saved draft
 - ⏳ Full `gmail_update_draft` editing of body, recipients, and attachments remains planned; subject editing is implemented.
+
+### Search, backups, and bulk operations
+
+- ✅ `gmail_find_large_emails` - Find large messages using Gmail's `larger:` search operator and show their sizes and headers.
+- ✅ `gmail_export_messages` - Export matching messages as raw `.eml` files with a `manifest.json`; MIME bodies and attachments remain in each EML.
+- ✅ `gmail_preview_bulk_action` - Preview exact message IDs and samples before bulk actions. The preview token expires after ten minutes.
+- ✅ `gmail_execute_bulk_action` - Archive, trash, add/remove labels, mark read/unread, star/unstar, or permanently delete a reviewed preview batch. Permanent deletion requires `confirm=true` and `permanentDeleteConfirmation="PERMANENTLY_DELETE"`.
+
+For commercial-mail cleanup, use a Gmail query such as `category:promotions older_than:30d` and inspect the preview before applying `trash`. Gmail categories are heuristic; the MCP does not classify messages as commercial or personal. Add sender exclusions or labels to the query to preserve known personal senders. Use Trash first for reversible cleanup; use permanent delete only when the reviewed selection is certain.
+
+### Filters, forwarding, and folders
+
+- ✅ `gmail_list_filters`, `gmail_create_filter`, `gmail_delete_filter` - Inspect and manage Gmail filters. Filter updates use delete-and-create because the Gmail API does not expose a filter update operation.
+- ✅ `gmail_list_forwarding_addresses`, `gmail_add_forwarding_address`, `gmail_delete_forwarding_address` - Manage recipient addresses used by automatic forwarding. A new address must be verified by its recipient before automatic forwarding can use it.
+- ✅ `gmail_get_forwarding` and `gmail_update_forwarding` - Read/update automatic forwarding and its treatment of the original message.
+- Gmail folders are labels; use `gmail_list_email_labels`, `gmail_create_label`, `gmail_update_label`, `gmail_delete_label`, and `gmail_modify_email` for folder-like organization.
+
+### Multiple Gmail accounts
+
+Each MCP process is intentionally scoped to one Gmail account. Configure one local MCP server entry per account with a separate `GMAIL_CREDENTIALS_PATH`; the same OAuth client keys may be reused if authorized, but each account must complete OAuth separately. OpenCode then exposes separately named tool groups, reducing the risk of sending, forwarding, exporting, or deleting mail from the wrong account.
+
+```json
+{
+  "mcp": {
+    "gmail-personal": {
+      "type": "local",
+      "command": ["node", "<repo>/packages/mcp-gmail/dist/index.js"],
+      "enabled": true,
+      "environment": {
+        "GMAIL_OAUTH_PATH": "<home>/.gmail-mcp/accounts/personal/gcp-oauth.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "<home>/.gmail-mcp/accounts/personal/credentials.json"
+      }
+    },
+    "gmail-work": {
+      "type": "local",
+      "command": ["node", "<repo>/packages/mcp-gmail/dist/index.js"],
+      "enabled": true,
+      "environment": {
+        "GMAIL_OAUTH_PATH": "<home>/.gmail-mcp/accounts/work/gcp-oauth.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "<home>/.gmail-mcp/accounts/work/credentials.json"
+      }
+    }
+  }
+}
+```
 
 ### Label Management
 

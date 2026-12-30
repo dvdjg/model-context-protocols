@@ -2,7 +2,12 @@ import { OAuth2Client } from 'google-auth-library';
 import { google } from 'googleapis';
 import { GmailApiError } from '../errors/gmail-api-error.js';
 import { BaseGmailTool } from './base-gmail-tool.js';
-import { VacationResponderSettings, ForwardingSettings } from '../types/settings-types.js';
+import {
+    ForwardingSettings,
+    GmailFilterAction,
+    GmailFilterCriteria,
+    VacationResponderSettings,
+} from '../types/settings-types.js';
 
 /**
  * Gmail settings management tools implementation
@@ -244,6 +249,103 @@ export class SettingsManagementTool extends BaseGmailTool {
             throw new GmailApiError(
                 `Failed to update forwarding settings: ${error instanceof Error ? error.message : String(error)}`,
             );
+        }
+    }
+
+    /** List verified and pending forwarding addresses for the current account. */
+    async listForwardingAddresses() {
+        try {
+            const response = await this.gmail.users.settings.forwardingAddresses.list({ userId: 'me' });
+            const addresses = response.data.forwardingAddresses || [];
+            if (!addresses.length) return this.createResponse('No forwarding addresses are configured.');
+            return this.createResponse(
+                addresses
+                    .map((address) => `${address.forwardingEmail || ''} | ${address.verificationStatus || 'unknown'}`)
+                    .join('\n'),
+            );
+        } catch (error) {
+            throw new GmailApiError(`Failed to list forwarding addresses: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** Add a forwarding address. Gmail will send a verification email to it. */
+    async addForwardingAddress(forwardingEmail: string) {
+        try {
+            const response = await this.gmail.users.settings.forwardingAddresses.create({
+                userId: 'me',
+                requestBody: { forwardingEmail },
+            });
+            return this.createResponse(
+                `Forwarding address added: ${response.data.forwardingEmail || forwardingEmail}\nVerification status: ${response.data.verificationStatus || 'pending'}\nThe recipient must confirm Gmail's verification message before the address can be used for automatic forwarding.`,
+            );
+        } catch (error) {
+            throw new GmailApiError(`Failed to add forwarding address: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** Remove a forwarding address. */
+    async deleteForwardingAddress(forwardingEmail: string) {
+        try {
+            await this.gmail.users.settings.forwardingAddresses.delete({ userId: 'me', forwardingEmail });
+            return this.createResponse(`Forwarding address removed: ${forwardingEmail}`);
+        } catch (error) {
+            throw new GmailApiError(`Failed to remove forwarding address: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** List Gmail filters with their criteria and actions. */
+    async listFilters() {
+        try {
+            const response = await this.gmail.users.settings.filters.list({ userId: 'me' });
+            const filters = response.data.filter || [];
+            if (!filters.length) return this.createResponse('No Gmail filters are configured.');
+            return this.createResponse(
+                filters
+                    .map((filter) => `Filter ID: ${filter.id || ''}\nCriteria: ${JSON.stringify(filter.criteria || {})}\nAction: ${JSON.stringify(filter.action || {})}`)
+                    .join('\n\n'),
+            );
+        } catch (error) {
+            throw new GmailApiError(`Failed to list Gmail filters: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** Create a Gmail filter; the Gmail API validates forwarding destinations and labels. */
+    async createFilter(criteria: GmailFilterCriteria, action: GmailFilterAction) {
+        try {
+            if (!Object.values(criteria).some((value) => value !== undefined && value !== '')) {
+                throw new Error('At least one filter criterion is required');
+            }
+            if (!Object.values(action).some((value) => value !== undefined && value !== '')) {
+                throw new Error('At least one filter action is required');
+            }
+            if (action.forward) {
+                const addressesResponse = await this.gmail.users.settings.forwardingAddresses.list({ userId: 'me' });
+                const forwardingAddress = (addressesResponse.data.forwardingAddresses || []).find(
+                    (address) => address.forwardingEmail === action.forward,
+                );
+                if (forwardingAddress?.verificationStatus !== 'accepted') {
+                    throw new Error(`Forwarding address ${action.forward} is not verified for this Gmail account`);
+                }
+            }
+            const response = await this.gmail.users.settings.filters.create({
+                userId: 'me',
+                requestBody: { criteria, action },
+            });
+            return this.createResponse(
+                `Gmail filter created: ${response.data.id || '(ID unavailable)'}\nCriteria: ${JSON.stringify(response.data.criteria || criteria)}\nAction: ${JSON.stringify(response.data.action || action)}`,
+            );
+        } catch (error) {
+            throw new GmailApiError(`Failed to create Gmail filter: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** Delete a Gmail filter by its ID. */
+    async deleteFilter(filterId: string) {
+        try {
+            await this.gmail.users.settings.filters.delete({ userId: 'me', id: filterId });
+            return this.createResponse(`Gmail filter ${filterId} deleted successfully`);
+        } catch (error) {
+            throw new GmailApiError(`Failed to delete Gmail filter: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 }

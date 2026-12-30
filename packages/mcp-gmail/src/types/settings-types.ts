@@ -57,3 +57,29 @@ export type ForwardingSettings = {
      */
     disposition?: 'leaveInInbox' | 'archive' | 'trash' | 'markRead';
 };
+
+/**
+ * Gmail filter criteria accepted by the Gmail API.
+ */
+export type GmailFilterCriteria = {
+    from?: string;
+    to?: string;
+    subject?: string;
+    query?: string;
+    negatedQuery?: string;
+    hasTheWord?: string;
+    doesNotHaveTheWord?: string;
+    hasAttachment?: boolean;
+    excludeChats?: boolean;
+    size?: number;
+    sizeComparison?: 'larger' | 'smaller';
+};
+
+/**
+ * Gmail filter actions accepted by the Gmail API.
+ */
+export type GmailFilterAction = {
+    addLabelIds?: string[];
+    removeLabelIds?: string[];
+    forward?: string;
+};

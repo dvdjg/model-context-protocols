@@ -6,7 +6,7 @@ import { LabelOperationsTool } from './label-operations.js';
 import { MessageManagementTool } from './message-management.js';
 import { BatchOperationsTool } from './batch-operations.js';
 import { SettingsManagementTool } from './settings-management.js';
-import { FunctionalEmailTool } from './functional-operations.js';
+import { FunctionalEmailTool, type BulkAction } from './functional-operations.js';
 
 /**
  * Register Gmail tools with the MCP server
@@ -148,6 +148,16 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
     );
 
     server.tool(
+        'gmail_modify_thread',
+        {
+            threadId: z.string().describe('Gmail thread ID'),
+            addLabelIds: z.array(z.string()).optional().describe('Label IDs to add to every message in the thread'),
+            removeLabelIds: z.array(z.string()).optional().describe('Label IDs to remove from every message in the thread'),
+        },
+        async (params) => functionalEmail.modifyThread(params),
+    );
+
+    server.tool(
         'gmail_list_attachments',
         { messageId: z.string().describe('ID of the email message') },
         async (params) => functionalEmail.listAttachments(params.messageId),
@@ -223,6 +233,9 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
             subject: z.string().optional().describe('Filter by text in the subject line'),
             afterDate: z.string().optional().describe('Filter emails after this date (format: YYYY/MM/DD)'),
             beforeDate: z.string().optional().describe('Filter emails before this date (format: YYYY/MM/DD)'),
+            olderThan: z.string().optional().describe('Relative age filter such as 30d, 6m, or 1y'),
+            newerThan: z.string().optional().describe('Relative age filter such as 7d or 2m'),
+            category: z.enum(['primary', 'social', 'promotions', 'updates', 'forums']).optional().describe('Gmail inbox category'),
             hasAttachment: z.boolean().optional().describe('Filter emails with attachments'),
             isRead: z.boolean().optional().describe('Filter by read/unread status'),
             isStarred: z.boolean().optional().describe('Filter starred emails'),
@@ -231,12 +244,61 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
             doesNotHaveWords: z.string().optional().describe('Filter out emails with specific words'),
             minSize: z.number().optional().describe('Filter emails larger than this size (in MB)'),
             maxSize: z.number().optional().describe('Filter emails smaller than this size (in MB)'),
+            largerBytes: z.number().optional().describe('Filter emails larger than this many bytes'),
+            smallerBytes: z.number().optional().describe('Filter emails smaller than this many bytes'),
             labels: z.array(z.string()).optional().describe('Filter by specific labels'),
+            includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash; defaults to false'),
             maxResults: z.number().optional().describe('Maximum number of results to return'),
         },
         async (params) => {
             return await searchOperations.searchWithFilters(params);
         },
+    );
+
+    server.tool(
+        'gmail_find_large_emails',
+        {
+            minimumSizeMB: z.number().optional().describe('Minimum message size in MB; defaults to 10'),
+            query: z.string().optional().describe('Additional Gmail query terms, such as has:attachment older_than:1y'),
+            maxResults: z.number().optional().describe('Maximum messages to inspect; defaults to 25 and is capped at 100'),
+            includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash'),
+        },
+        async (params) => functionalEmail.findLargeEmails(params),
+    );
+
+    server.tool(
+        'gmail_export_messages',
+        {
+            query: z.string().describe('Gmail search query defining the messages to back up'),
+            outputDir: z.string().optional().describe('Local folder for raw .eml files and manifest.json'),
+            maxMessages: z.number().optional().describe('Maximum messages to export; defaults to 100 and is capped at 5000'),
+            includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash in the export'),
+        },
+        async (params) => functionalEmail.exportMessages(params),
+    );
+
+    server.tool(
+        'gmail_preview_bulk_action',
+        {
+            query: z.string().describe('Gmail search query; preview the exact matches before applying an action'),
+            action: z
+                .enum(['trash', 'archive', 'delete', 'add_label', 'remove_label', 'mark_read', 'mark_unread', 'star', 'unstar'])
+                .describe('Action to preview'),
+            maxMessages: z.number().optional().describe('Maximum messages included; defaults to 500 and is capped at 5000'),
+            includeSpamTrash: z.boolean().optional().describe('Include Spam and Trash in the search'),
+            labelId: z.string().optional().describe('Required for add_label and remove_label actions'),
+        },
+        async (params) => functionalEmail.previewBulkAction(params),
+    );
+
+    server.tool(
+        'gmail_execute_bulk_action',
+        {
+            previewToken: z.string().describe('One-time token returned by gmail_preview_bulk_action'),
+            confirm: z.boolean().describe('Must be true after reviewing the preview'),
+            permanentDeleteConfirmation: z.string().optional().describe('Must equal PERMANENTLY_DELETE when the preview action is delete'),
+        },
+        async (params) => functionalEmail.executeBulkAction(params),
     );
 
     // Label Operations
@@ -338,7 +400,7 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
     server.tool(
         'gmail_delete_email',
         {
-            messageId: z.string().describe('ID of the email message to delete'),
+            messageId: z.string().describe('Message ID; this permanently deletes the message (use gmail_move_to_trash for reversible removal)'),
         },
         async (params) => {
             return await messageManagement.deleteEmail(params.messageId);
@@ -408,7 +470,7 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
     server.tool(
         'gmail_batch_delete',
         {
-            messageIds: z.array(z.string()).describe('Array of email message IDs to delete'),
+            messageIds: z.array(z.string()).describe('Message IDs to permanently delete; use gmail_preview_bulk_action for reviewed query-based cleanup'),
         },
         async (params) => {
             return await batchOperations.batchDelete(params.messageIds);
@@ -519,5 +581,54 @@ export function registerTools(server: McpServer, oauth2Client: OAuth2Client): vo
         async (params) => {
             return await settingsManagement.updateForwarding(params);
         },
+    );
+
+    server.tool('gmail_list_forwarding_addresses', {}, async () => {
+        return await settingsManagement.listForwardingAddresses();
+    });
+
+    server.tool(
+        'gmail_add_forwarding_address',
+        { forwardingEmail: z.string().email().describe('Address to add; Gmail sends a verification email') },
+        async (params) => settingsManagement.addForwardingAddress(params.forwardingEmail),
+    );
+
+    server.tool(
+        'gmail_delete_forwarding_address',
+        { forwardingEmail: z.string().email().describe('Verified forwarding address to remove') },
+        async (params) => settingsManagement.deleteForwardingAddress(params.forwardingEmail),
+    );
+
+    server.tool('gmail_list_filters', {}, async () => settingsManagement.listFilters());
+
+    server.tool(
+        'gmail_create_filter',
+        {
+            criteria: z.object({
+                from: z.string().optional(),
+                to: z.string().optional(),
+                subject: z.string().optional(),
+                query: z.string().optional(),
+                negatedQuery: z.string().optional(),
+                hasTheWord: z.string().optional(),
+                doesNotHaveTheWord: z.string().optional(),
+                hasAttachment: z.boolean().optional(),
+                excludeChats: z.boolean().optional(),
+                size: z.number().optional().describe('Size in bytes'),
+                sizeComparison: z.enum(['larger', 'smaller']).optional(),
+            }).describe('Criteria that matching messages must satisfy'),
+            action: z.object({
+                addLabelIds: z.array(z.string()).optional(),
+                removeLabelIds: z.array(z.string()).optional(),
+                forward: z.string().email().optional().describe('Verified forwarding address'),
+            }).describe('Actions Gmail applies when a message matches'),
+        },
+        async (params) => settingsManagement.createFilter(params.criteria, params.action),
+    );
+
+    server.tool(
+        'gmail_delete_filter',
+        { filterId: z.string().describe('Filter ID from gmail_list_filters') },
+        async (params) => settingsManagement.deleteFilter(params.filterId),
     );
 }

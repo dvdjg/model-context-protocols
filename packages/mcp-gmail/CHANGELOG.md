@@ -1,5 +1,16 @@
 # @monsoft/mcp-gmail
 
+## 0.6.0
+
+### Minor Changes
+
+- Add large-email discovery, raw EML export with a manifest, and paginated search across a bounded message count.
+- Add preview-and-confirm bulk archive/trash/label/read/star/delete actions; permanent deletion requires a separate confirmation phrase.
+- Add thread-wide label updates.
+- Add Gmail filter listing/creation/deletion and forwarding-address list/add/remove operations.
+- Extend advanced search with Gmail categories, relative age, byte-size filters, and optional Spam/Trash inclusion.
+- Document isolated multi-account use through separate MCP instances and per-account OAuth credential paths.
+
 ## 0.5.0
 
 ### Minor Changes

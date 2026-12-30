@@ -36,6 +36,27 @@ type OutgoingMessageOptions = {
 
 type MessageHeaders = Record<string, string>;
 
+export type BulkAction =
+    | 'trash'
+    | 'archive'
+    | 'delete'
+    | 'add_label'
+    | 'remove_label'
+    | 'mark_read'
+    | 'mark_unread'
+    | 'star'
+    | 'unstar';
+
+type BulkActionPreview = {
+    action: BulkAction;
+    query: string;
+    messageIds: string[];
+    labelId?: string;
+    expiresAt: number;
+    truncated: boolean;
+    resultSizeEstimate: number;
+};
+
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -163,6 +184,7 @@ function createMessageId(email: string): string {
  */
 export class FunctionalEmailTool extends BaseGmailTool {
     private profileEmail?: string;
+    private readonly bulkActionPreviews = new Map<string, BulkActionPreview>();
 
     async getProfile() {
         const response = await this.gmail.users.getProfile({ userId: 'me' });
@@ -513,6 +535,32 @@ export class FunctionalEmailTool extends BaseGmailTool {
         }
     }
 
+    async modifyThread(params: { threadId: string; addLabelIds?: string[]; removeLabelIds?: string[] }) {
+        try {
+            if (!params.addLabelIds?.length && !params.removeLabelIds?.length) {
+                throw new Error('Provide at least one label ID to add or remove');
+            }
+            const response = await this.gmail.users.threads.get({ userId: 'me', id: params.threadId, format: 'minimal' });
+            const messageIds = (response.data.messages || []).map((message) => message.id).filter((id): id is string => Boolean(id));
+            if (!messageIds.length) throw new Error(`Thread ${params.threadId} contains no messages`);
+            for (let index = 0; index < messageIds.length; index += 1000) {
+                await this.gmail.users.messages.batchModify({
+                    userId: 'me',
+                    requestBody: {
+                        ids: messageIds.slice(index, index + 1000),
+                        addLabelIds: params.addLabelIds || [],
+                        removeLabelIds: params.removeLabelIds || [],
+                    },
+                });
+            }
+            return this.createResponse(
+                `Thread ${params.threadId} updated across ${messageIds.length} message(s). Added labels: ${(params.addLabelIds || []).join(', ') || '(none)'}. Removed labels: ${(params.removeLabelIds || []).join(', ') || '(none)'}.`,
+            );
+        } catch (error) {
+            this.handleError(error, 'modify thread labels');
+        }
+    }
+
     async listAttachments(messageId: string) {
         try {
             const response = await this.gmail.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
@@ -620,6 +668,240 @@ export class FunctionalEmailTool extends BaseGmailTool {
             return this.createResponse(`Draft ${draftId} subject updated to: ${subject}\nMessage ID: ${updateResponse.data.message?.id || draftId}`);
         } catch (error) {
             this.handleError(error, 'update draft subject');
+        }
+    }
+
+    private async searchMessageIds(query: string, maxMessages: number, includeSpamTrash = false) {
+        const messageIds: string[] = [];
+        let nextPageToken: string | undefined;
+        let resultSizeEstimate = 0;
+        do {
+            const pageSize = Math.min(500, maxMessages - messageIds.length);
+            if (pageSize <= 0) break;
+            const response = await this.gmail.users.messages.list({
+                userId: 'me',
+                q: query,
+                maxResults: pageSize,
+                pageToken: nextPageToken,
+                includeSpamTrash,
+            });
+            resultSizeEstimate = response.data.resultSizeEstimate || resultSizeEstimate;
+            for (const message of response.data.messages || []) {
+                if (message.id) messageIds.push(message.id);
+            }
+            nextPageToken = response.data.nextPageToken || undefined;
+        } while (nextPageToken && messageIds.length < maxMessages);
+        return {
+            messageIds,
+            resultSizeEstimate,
+            truncated: Boolean(nextPageToken),
+        };
+    }
+
+    async findLargeEmails(params: { minimumSizeMB?: number; query?: string; maxResults?: number; includeSpamTrash?: boolean }) {
+        try {
+            const minimumSizeMB = params.minimumSizeMB ?? 10;
+            if (!Number.isFinite(minimumSizeMB) || minimumSizeMB <= 0) {
+                throw new Error('minimumSizeMB must be a positive number');
+            }
+            const maxResults = Math.min(Math.max(params.maxResults ?? 25, 1), 100);
+            const queryParts = [params.query?.trim(), `larger:${minimumSizeMB}M`].filter(Boolean);
+            const query = queryParts.join(' ');
+            const search = await this.searchMessageIds(query, maxResults, params.includeSpamTrash);
+            const messages = await Promise.all(
+                search.messageIds.map(async (id) => {
+                    const response = await this.gmail.users.messages.get({
+                        userId: 'me',
+                        id,
+                        format: 'full',
+                    });
+                    const headers = getHeaders(response.data as { payload?: GmailMessagePart | null });
+                    const attachments = extractAttachments((response.data.payload as GmailMessagePart) || {});
+                    return {
+                        id,
+                        threadId: response.data.threadId || '',
+                        subject: headers.subject || '',
+                        from: headers.from || '',
+                        to: headers.to || '',
+                        date: headers.date || '',
+                        sizeEstimate: response.data.sizeEstimate || 0,
+                        attachments,
+                    };
+                }),
+            );
+            messages.sort((left, right) => right.sizeEstimate - left.sizeEstimate);
+            const lines = [
+                `Large emails matching: ${query}`,
+                `Result estimate: ${search.resultSizeEstimate}`,
+                `Returned: ${messages.length}${search.truncated ? ' (truncated by maxResults)' : ''}`,
+            ];
+            for (const message of messages) {
+                lines.push(
+                    `- ${message.id} | ${(message.sizeEstimate / (1024 * 1024)).toFixed(2)} MB | ${message.date} | ${message.from} | ${message.subject}`,
+                );
+                for (const attachment of message.attachments) {
+                    lines.push(`  Attachment: ${attachment.filename} | ${(attachment.size / (1024 * 1024)).toFixed(2)} MB | ${attachment.mimeType}`);
+                }
+            }
+            return this.createResponse(lines.join('\n'));
+        } catch (error) {
+            this.handleError(error, 'find large emails');
+        }
+    }
+
+    async exportMessages(params: {
+        query: string;
+        outputDir?: string;
+        maxMessages?: number;
+        includeSpamTrash?: boolean;
+    }) {
+        try {
+            const query = params.query.trim();
+            if (!query) throw new Error('A Gmail search query is required for export');
+            const maxMessages = Math.min(Math.max(params.maxMessages ?? 100, 1), 5000);
+            const search = await this.searchMessageIds(query, maxMessages, params.includeSpamTrash);
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const outputDir = path.resolve(params.outputDir || path.join(os.homedir(), '.gmail-mcp', 'backups', timestamp));
+            await mkdir(outputDir, { recursive: true });
+            const manifest: Array<Record<string, string | number | string[]>> = [];
+            for (const id of search.messageIds) {
+                const response = await this.gmail.users.messages.get({ userId: 'me', id, format: 'raw' });
+                if (!response.data.raw) continue;
+                const raw = fromBase64Url(response.data.raw);
+                const headerText = raw.toString('utf8', 0, Math.min(raw.length, 32 * 1024)).split(/\r?\n\r?\n/)[0];
+                const subjectHeader = headerText.match(/^Subject:\s*(.+)$/im)?.[1] || 'no-subject';
+                const messageDate = response.data.internalDate ? new Date(Number(response.data.internalDate)) : new Date();
+                const fileName = safeFileName(
+                    `${messageDate.toISOString().replace(/[:.]/g, '-')}_${subjectHeader}_${id}.eml`,
+                    `${id}.eml`,
+                );
+                await writeFile(path.join(outputDir, fileName), raw);
+                manifest.push({
+                    id,
+                    threadId: response.data.threadId || '',
+                    file: fileName,
+                    sizeBytes: raw.length,
+                    internalDate: response.data.internalDate || '',
+                    labels: response.data.labelIds || [],
+                });
+            }
+            const manifestPath = path.join(outputDir, 'manifest.json');
+            await writeFile(
+                manifestPath,
+                JSON.stringify({ query, resultSizeEstimate: search.resultSizeEstimate, truncated: search.truncated, messages: manifest }, null, 2),
+                'utf8',
+            );
+            return this.createResponse(
+                `Exported ${manifest.length} raw email(s) to ${outputDir}\nManifest: ${manifestPath}\nQuery: ${query}${search.truncated ? '\nWarning: result set was truncated at maxMessages.' : ''}`,
+            );
+        } catch (error) {
+            this.handleError(error, 'export messages');
+        }
+    }
+
+    async previewBulkAction(params: {
+        query: string;
+        action: BulkAction;
+        maxMessages?: number;
+        includeSpamTrash?: boolean;
+        labelId?: string;
+    }) {
+        try {
+            const query = params.query.trim();
+            if (!query) throw new Error('A Gmail search query is required for a bulk-action preview');
+            if ((params.action === 'add_label' || params.action === 'remove_label') && !params.labelId) {
+                throw new Error('labelId is required for add_label and remove_label actions');
+            }
+            const maxMessages = Math.min(Math.max(params.maxMessages ?? 500, 1), 5000);
+            const search = await this.searchMessageIds(query, maxMessages, params.includeSpamTrash);
+            const token = randomBytes(24).toString('hex');
+            this.bulkActionPreviews.set(token, {
+                action: params.action,
+                query,
+                messageIds: search.messageIds,
+                labelId: params.labelId,
+                expiresAt: Date.now() + 10 * 60 * 1000,
+                truncated: search.truncated,
+                resultSizeEstimate: search.resultSizeEstimate,
+            });
+            const sampleIds = search.messageIds.slice(0, 20);
+            const sample = await Promise.all(
+                sampleIds.map(async (id) => {
+                    const response = await this.gmail.users.messages.get({
+                        userId: 'me',
+                        id,
+                        format: 'metadata',
+                        metadataHeaders: ['Subject', 'From', 'Date'],
+                    });
+                    const headers = getHeaders(response.data as { payload?: GmailMessagePart | null });
+                    return `- ${id} | ${headers.date || ''} | ${headers.from || ''} | ${headers.subject || ''} | ${((response.data.sizeEstimate || 0) / (1024 * 1024)).toFixed(2)} MB`;
+                }),
+            );
+            const lines = [
+                `Bulk action preview: ${params.action}`,
+                `Query: ${query}`,
+                `Estimated matches: ${search.resultSizeEstimate}`,
+                `Selected for this preview: ${search.messageIds.length}${search.truncated ? ' (truncated; increase maxMessages or narrow the query)' : ''}`,
+                `Preview token (valid 10 minutes): ${token}`,
+                params.action === 'delete' ? 'Permanent deletion requires confirm=true and permanentDeleteConfirmation="PERMANENTLY_DELETE".' : 'Execution requires confirm=true.',
+                'Sample messages:',
+                ...(sample.length ? sample : ['- No messages matched.']),
+            ];
+            return this.createResponse(lines.join('\n'));
+        } catch (error) {
+            this.handleError(error, 'preview bulk action');
+        }
+    }
+
+    async executeBulkAction(params: {
+        previewToken: string;
+        confirm: boolean;
+        permanentDeleteConfirmation?: string;
+    }) {
+        try {
+            if (!params.confirm) throw new Error('Set confirm=true only after reviewing the preview output');
+            const preview = this.bulkActionPreviews.get(params.previewToken);
+            if (!preview) throw new Error('Preview token is invalid, expired, or was created by another MCP process');
+            if (preview.expiresAt < Date.now()) {
+                this.bulkActionPreviews.delete(params.previewToken);
+                throw new Error('Preview token expired; run gmail_preview_bulk_action again');
+            }
+            if (preview.action === 'delete' && params.permanentDeleteConfirmation !== 'PERMANENTLY_DELETE') {
+                throw new Error('Permanent deletion needs permanentDeleteConfirmation="PERMANENTLY_DELETE"');
+            }
+            this.bulkActionPreviews.delete(params.previewToken);
+            for (let index = 0; index < preview.messageIds.length; index += 1000) {
+                const ids = preview.messageIds.slice(index, index + 1000);
+                if (preview.action === 'delete') {
+                    await this.gmail.users.messages.batchDelete({ userId: 'me', requestBody: { ids } });
+                } else {
+                    const requestBody: { ids: string[]; addLabelIds?: string[]; removeLabelIds?: string[] } = { ids };
+                    if (preview.action === 'trash') {
+                        requestBody.addLabelIds = ['TRASH'];
+                        requestBody.removeLabelIds = ['INBOX'];
+                    } else if (preview.action === 'archive') {
+                        requestBody.removeLabelIds = ['INBOX'];
+                    } else if (preview.action === 'add_label' && preview.labelId) {
+                        requestBody.addLabelIds = [preview.labelId];
+                    } else if (preview.action === 'remove_label' && preview.labelId) {
+                        requestBody.removeLabelIds = [preview.labelId];
+                    } else if (preview.action === 'mark_read') {
+                        requestBody.removeLabelIds = ['UNREAD'];
+                    } else if (preview.action === 'mark_unread') {
+                        requestBody.addLabelIds = ['UNREAD'];
+                    } else if (preview.action === 'star') {
+                        requestBody.addLabelIds = ['STARRED'];
+                    } else if (preview.action === 'unstar') {
+                        requestBody.removeLabelIds = ['STARRED'];
+                    }
+                    await this.gmail.users.messages.batchModify({ userId: 'me', requestBody });
+                }
+            }
+            return this.createResponse(
+                `Bulk action completed: ${preview.action}\nAffected messages: ${preview.messageIds.length}\nQuery: ${preview.query}${preview.truncated ? '\nNote: only the selected preview batch was affected; run another preview for remaining matches.' : ''}`,
+            );
+        } catch (error) {
+            this.handleError(error, 'execute bulk action');
         }
     }
 }
