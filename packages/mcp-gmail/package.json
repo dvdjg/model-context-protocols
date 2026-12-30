@@ -33,12 +33,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/monsoft-solutions/model-context-protocols.git"
+    "url": "git+https://github.com/dvdjg/model-context-protocols.git"
   },
   "bugs": {
-    "url": "https://github.com/monsoft-solutions/model-context-protocols/issues"
+    "url": "https://github.com/dvdjg/model-context-protocols/issues"
   },
-  "homepage": "https://github.com/monsoft-solutions/model-context-protocols#readme",
+  "homepage": "https://github.com/dvdjg/model-context-protocols#readme",
   "publishConfig": {
     "access": "public"
   },

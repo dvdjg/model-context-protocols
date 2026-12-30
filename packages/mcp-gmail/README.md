@@ -2,7 +2,7 @@
 
 A Model Context Protocol (MCP) server for Gmail integration in Claude Desktop with auto authentication support. This server enables AI assistants to manage Gmail through natural language interactions.
 
-> This is a personal fork maintained by `dvdjg`, based on the upstream [Monsoft Solutions model-context-protocols repository](https://github.com/monsoft-solutions/model-context-protocols). It preserves the upstream project and original work by [@gongrzhe](https://github.com/gongrzhe) under the included MIT license.
+> This is the personal fork [dvdjg/model-context-protocols](https://github.com/dvdjg/model-context-protocols), based on the upstream [Monsoft Solutions model-context-protocols repository](https://github.com/monsoft-solutions/model-context-protocols). It preserves the upstream project and original work by [@gongrzhe](https://github.com/gongrzhe) under the included MIT license.
 
 ![](https://badge.mcpx.dev?type=server 'MCP Server')
 [![smithery badge](https://smithery.ai/badge/@gongrzhe/server-gmail-autoauth-mcp)](https://smithery.ai/server/@gongrzhe/server-gmail-autoauth-mcp)
