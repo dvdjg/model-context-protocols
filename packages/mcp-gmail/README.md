@@ -569,7 +569,24 @@ For commercial-mail cleanup, use a Gmail query such as `category:promotions olde
 
 ### Multiple Gmail accounts
 
-Each MCP process is intentionally scoped to one Gmail account. Configure one local MCP server entry per account with a separate `GMAIL_CREDENTIALS_PATH`; the same OAuth client keys may be reused if authorized, but each account must complete OAuth separately. OpenCode then exposes separately named tool groups, reducing the risk of sending, forwarding, exporting, or deleting mail from the wrong account.
+One MCP process can manage multiple Gmail accounts natively. Configure each account with a unique lowercase name, expected email address, OAuth client-keys path, and its own credentials path in the `GMAIL_ACCOUNTS` JSON environment variable. Each account must complete OAuth separately by setting `GMAIL_ACCOUNT` to its configured name when running `auth`. The OAuth flow requests account selection and verifies the resulting Gmail profile against the configured email before saving credentials; server startup also checks stored credentials against that email. The server registers a separate tool group for every account, such as `gmail_david_list_emails` and `gmail_cloudconsultan_list_emails`; there are no unscoped tools in multi-account mode, so each operation explicitly identifies its mailbox. Existing single-account configuration through `GMAIL_OAUTH_PATH` and `GMAIL_CREDENTIALS_PATH` remains supported.
+
+```json
+{
+  "mcp": {
+    "gmail": {
+      "type": "local",
+      "command": ["node", "<repo>/packages/mcp-gmail/dist/index.js"],
+      "enabled": true,
+      "environment": {
+        "GMAIL_ACCOUNTS": "[{\"name\":\"david\",\"email\":\"david.jugon@gmail.com\",\"oauthPath\":\"<home>/.gmail-mcp/gcp-oauth.keys.json\",\"credentialsPath\":\"<home>/.gmail-mcp/credentials.json\"},{\"name\":\"cloudconsultan\",\"email\":\"cloudconsultan@gmail.com\",\"oauthPath\":\"<home>/.gmail-mcp/gcp-oauth.keys.json\",\"credentialsPath\":\"<home>/.gmail-mcp/cloudconsultan-credentials.json\"}]"
+      }
+    }
+  }
+}
+```
+
+Authenticate each profile individually from the package directory: set `GMAIL_ACCOUNTS` to the same JSON value and set `GMAIL_ACCOUNT=david` (then `GMAIL_ACCOUNT=cloudconsultan`) before running `npm run auth`. Each successful OAuth flow writes only to that profile's `credentialsPath`.
 
 ```json
 {

@@ -14,7 +14,22 @@ import { FunctionalEmailTool, type BulkAction } from './functional-operations.js
  * @param server - The MCP server instance
  * @param oauth2Client - The authenticated OAuth2 client
  */
-export function registerTools(server: McpServer, oauth2Client: OAuth2Client): void {
+export function registerTools(server: McpServer, oauth2Client: OAuth2Client, accountName?: string): void {
+    const toolServer = accountName
+        ? new Proxy(server, {
+              get(target, property, receiver) {
+                  const value = Reflect.get(target, property, receiver) as unknown;
+                  if (property === 'tool' && typeof value === 'function') {
+                      return (name: string, ...args: unknown[]) => {
+                          const accountToolName = `gmail_${accountName}_${name.replace(/^gmail_/, '')}`;
+                          return Reflect.apply(value, target, [accountToolName, ...args]);
+                      };
+                  }
+                  return typeof value === 'function' ? value.bind(target) : value;
+              },
+          })
+        : server;
+    server = toolServer;
     const functionalEmail = new FunctionalEmailTool(oauth2Client);
     const searchOperations = new SearchOperationsTool(oauth2Client);
     const labelOperations = new LabelOperationsTool(oauth2Client);

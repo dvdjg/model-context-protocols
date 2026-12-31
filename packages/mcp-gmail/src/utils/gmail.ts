@@ -147,7 +147,11 @@ export async function loadCredentials(
  * @returns Promise that resolves when authentication is complete
  * @throws GmailApiError if authentication fails
  */
-export async function authenticate(oauth2Client: OAuth2Client, credentialsPath: string): Promise<void> {
+export async function authenticate(
+    oauth2Client: OAuth2Client,
+    credentialsPath: string,
+    expectedEmail?: string,
+): Promise<void> {
     const server = http.createServer();
     server.listen(3000);
 
@@ -155,6 +159,8 @@ export async function authenticate(oauth2Client: OAuth2Client, credentialsPath: 
         const authUrl = oauth2Client.generateAuthUrl({
             access_type: 'offline',
             scope: ['https://www.googleapis.com/auth/gmail.modify'],
+            prompt: 'select_account',
+            login_hint: expectedEmail,
         });
 
         console.log('Please visit this URL to authenticate:', authUrl);
@@ -176,6 +182,22 @@ export async function authenticate(oauth2Client: OAuth2Client, credentialsPath: 
             try {
                 const { tokens } = await oauth2Client.getToken(code);
                 oauth2Client.setCredentials(tokens);
+                if (expectedEmail) {
+                    const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
+                    const profile = await gmail.users.getProfile({ userId: 'me' });
+                    const authenticatedEmail = profile.data.emailAddress?.toLowerCase();
+                    if (authenticatedEmail !== expectedEmail.toLowerCase()) {
+                        oauth2Client.setCredentials({});
+                        res.writeHead(403);
+                        res.end(
+                            'The selected Google account does not match the configured account profile. Please retry.',
+                        );
+                        server.close();
+                        reject(new GmailApiError(`Selected Google account does not match expected account ${expectedEmail}`));
+                        return;
+                    }
+                }
+                fs.mkdirSync(path.dirname(credentialsPath), { recursive: true });
                 fs.writeFileSync(credentialsPath, JSON.stringify(tokens));
 
                 res.writeHead(200);

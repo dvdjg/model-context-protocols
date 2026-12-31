@@ -2,12 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import express from 'express';
+import { google } from 'googleapis';
 import path from 'path';
 import os from 'os';
 import { registerTools } from './tools/index.js';
 import { loadCredentials, authenticate } from './utils/gmail.js';
 import { GmailApiError } from './errors/gmail-api-error.js';
-import { Env } from './config/env.js';
+import { Env, GmailAccountConfig } from './config/env.js';
 
 // Configuration paths
 const CONFIG_DIR = path.join(os.homedir(), '.gmail-mcp');
@@ -20,17 +21,20 @@ const CONFIG_DIR = path.join(os.homedir(), '.gmail-mcp');
  */
 export async function startGmailMcpServer(env: Env): Promise<void> {
     try {
-        // Load OAuth credentials
-        const oauth2Client = await loadCredentials(CONFIG_DIR, env.GMAIL_OAUTH_PATH, env.GMAIL_CREDENTIALS_PATH);
-
         // Create server instance
         const server = new McpServer({
             name: 'Gmail Email Integration MCP',
             version: '0.2.0',
         });
 
-        // Register all tools
-        registerTools(server, oauth2Client);
+        // Register one isolated tool group for each configured account; legacy single-account config remains supported.
+        if (env.GMAIL_ACCOUNTS) {
+            const accounts = await loadConfiguredAccounts(env.GMAIL_ACCOUNTS);
+            for (const account of accounts) registerTools(server, account.oauth2Client, account.name);
+        } else {
+            const oauth2Client = await loadCredentials(CONFIG_DIR, env.GMAIL_OAUTH_PATH, env.GMAIL_CREDENTIALS_PATH);
+            registerTools(server, oauth2Client);
+        }
 
         // Start the server with stdio transport
         const transport = new StdioServerTransport();
@@ -49,17 +53,20 @@ export async function startGmailMcpServer(env: Env): Promise<void> {
  */
 export async function startGmailMcpServerSSE(env: Env): Promise<void> {
     try {
-        // Load OAuth credentials
-        const oauth2Client = await loadCredentials(CONFIG_DIR, env.GMAIL_OAUTH_PATH, env.GMAIL_CREDENTIALS_PATH);
-
         // Create server instance
         const server = new McpServer({
             name: 'Gmail Email Integration MCP',
             version: '0.2.0',
         });
 
-        // Register all tools
-        registerTools(server, oauth2Client);
+        // Register one isolated tool group for each configured account; legacy single-account config remains supported.
+        if (env.GMAIL_ACCOUNTS) {
+            const accounts = await loadConfiguredAccounts(env.GMAIL_ACCOUNTS);
+            for (const account of accounts) registerTools(server, account.oauth2Client, account.name);
+        } else {
+            const oauth2Client = await loadCredentials(CONFIG_DIR, env.GMAIL_OAUTH_PATH, env.GMAIL_CREDENTIALS_PATH);
+            registerTools(server, oauth2Client);
+        }
 
         // Set up Express app for SSE
         const app = express();
@@ -96,6 +103,16 @@ export async function startGmailMcpServerSSE(env: Env): Promise<void> {
  */
 export async function authenticateGmail(env: Env): Promise<void> {
     try {
+        if (env.GMAIL_ACCOUNTS) {
+            const account = env.GMAIL_ACCOUNTS.find((item) => item.name === env.GMAIL_ACCOUNT);
+            if (!account) {
+                throw new GmailApiError('Set GMAIL_ACCOUNT to a configured account name before running auth');
+            }
+            const oauth2Client = await loadCredentials(CONFIG_DIR, account.oauthPath, account.credentialsPath);
+            await authenticate(oauth2Client, account.credentialsPath, account.email);
+            console.log(`Authentication completed successfully for account ${account.name}`);
+            return;
+        }
         // Load OAuth credentials
         const oauth2Client = await loadCredentials(CONFIG_DIR, env.GMAIL_OAUTH_PATH, env.GMAIL_CREDENTIALS_PATH);
 
@@ -110,4 +127,22 @@ export async function authenticateGmail(env: Env): Promise<void> {
         }
         throw error;
     }
+}
+
+async function loadConfiguredAccounts(accounts: GmailAccountConfig[]) {
+    const names = new Set<string>();
+    const loaded = [];
+    for (const account of accounts) {
+        if (names.has(account.name)) throw new GmailApiError(`Duplicate Gmail account name: ${account.name}`);
+        names.add(account.name);
+        const oauth2Client = await loadCredentials(CONFIG_DIR, account.oauthPath, account.credentialsPath);
+        const profile = await google.gmail({ version: 'v1', auth: oauth2Client }).users.getProfile({ userId: 'me' });
+        if (profile.data.emailAddress?.toLowerCase() !== account.email.toLowerCase()) {
+            throw new GmailApiError(
+                `Credentials for account ${account.name} do not match configured email ${account.email}`,
+            );
+        }
+        loaded.push({ ...account, oauth2Client });
+    }
+    return loaded;
 }

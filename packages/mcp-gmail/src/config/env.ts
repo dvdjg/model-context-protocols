@@ -14,12 +14,35 @@ const DEFAULT_CREDENTIALS_PATH = path.join(CONFIG_DIR, 'credentials.json');
 export const envSchema = z.object({
     GMAIL_OAUTH_PATH: z.string().optional().default(DEFAULT_OAUTH_PATH),
     GMAIL_CREDENTIALS_PATH: z.string().optional().default(DEFAULT_CREDENTIALS_PATH),
+    GMAIL_ACCOUNTS: z
+        .preprocess(
+            (value) => (typeof value === 'string' ? JSON.parse(value) : value),
+            z
+                .array(
+                    z.object({
+                        name: z.string().regex(/^[a-z0-9_-]+$/),
+                        email: z.string().email(),
+                        oauthPath: z.string().min(1),
+                        credentialsPath: z.string().min(1),
+                    }),
+                )
+                .min(1),
+        )
+        .optional(),
+    GMAIL_ACCOUNT: z.string().regex(/^[a-z0-9_-]+$/).optional(),
     RUN_SSE: z.boolean().optional().default(false),
     PORT: z.number().int().positive().optional().default(3000),
 });
 
 // Export the type derived from the schema
 export type Env = z.infer<typeof envSchema>;
+
+export type GmailAccountConfig = {
+    name: string;
+    email: string;
+    oauthPath: string;
+    credentialsPath: string;
+};
 
 /**
  * Loads environment variables from command line arguments and env vars.
@@ -42,6 +65,14 @@ export function loadEnv(): Env {
             description: 'Path to the credentials file',
             type: 'string',
         })
+        .option('accounts', {
+            description: 'JSON array of named Gmail accounts and their OAuth/credentials paths',
+            type: 'string',
+        })
+        .option('account', {
+            description: 'Named Gmail account to authenticate when using GMAIL_ACCOUNTS',
+            type: 'string',
+        })
         .option('run-sse', {
             alias: 's',
             description: 'Run server with SSE transport',
@@ -59,6 +90,8 @@ export function loadEnv(): Env {
         GMAIL_OAUTH_PATH: (parsedArgs['oauth-path'] as string | undefined) || process.env.GMAIL_OAUTH_PATH,
         GMAIL_CREDENTIALS_PATH:
             (parsedArgs['credentials-path'] as string | undefined) || process.env.GMAIL_CREDENTIALS_PATH,
+        GMAIL_ACCOUNTS: (parsedArgs.accounts as string | undefined) || process.env.GMAIL_ACCOUNTS,
+        GMAIL_ACCOUNT: (parsedArgs.account as string | undefined) || process.env.GMAIL_ACCOUNT,
         RUN_SSE: parsedArgs['run-sse'] !== undefined ? Boolean(parsedArgs['run-sse']) : process.env.RUN_SSE === 'true',
         PORT:
             (parsedArgs.port as number | undefined) || (process.env.PORT ? parseInt(process.env.PORT, 10) : undefined),
