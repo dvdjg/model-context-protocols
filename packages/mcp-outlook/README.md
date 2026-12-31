@@ -6,6 +6,8 @@ MCP for Outlook mailboxes using Microsoft Graph and MSAL. One MCP process can re
 
 - `outlook_<profile>_get_profile` - Verify the connected mailbox identity.
 - `outlook_<profile>_list_messages` - List mailbox messages with optional folder, Graph OData filter, search, sort and pagination.
+- `outlook_<profile>_list_folders` / `create_folder` - Inspect folders and create a named folder, avoiding duplicate names.
+- `outlook_<profile>_list_rules` / `create_domain_rule` / `delete_rule` - Manage Inbox rules that move incoming messages from a sender domain into a folder.
 - `outlook_<profile>_read_message` - Read headers, body and attachment metadata.
 - `outlook_<profile>_list_attachments` / `download_attachment` - Inspect and save file attachments locally.
 - `outlook_<profile>_send_message` - Send text or HTML email with optional recipients and small local attachments.
@@ -13,7 +15,7 @@ MCP for Outlook mailboxes using Microsoft Graph and MSAL. One MCP process can re
 - `outlook_<profile>_update_message` - Update read status, importance or categories.
 - `outlook_<profile>_preview_bulk_action` / `execute_bulk_action` - Review a filtered set, then move it to Deleted Items or permanently delete it with an additional confirmation phrase.
 
-Bulk preview is bounded to 500 messages per batch and expires after ten minutes. It reports truncation when Graph reports additional results. The server only asks delegated `User.Read`, `Mail.ReadWrite`, `Mail.Send` and `offline_access` scopes. It does not use application permissions or tenant-wide mailbox access.
+Bulk preview is bounded to 500 messages per batch and expires after ten minutes. It reports truncation when Graph reports additional results. A created domain rule applies to new incoming messages only; existing messages are not moved by rule creation. The server asks for delegated `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.ReadWrite` and `offline_access` scopes. It does not use application permissions or tenant-wide mailbox access.
 
 ## Microsoft app registration prerequisite
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import open from 'open';
 import type { OutlookAccountConfig } from './types.js';
 
-const GRAPH_SCOPES = ['User.Read', 'Mail.ReadWrite', 'Mail.Send', 'offline_access'];
+const GRAPH_SCOPES = ['User.Read', 'Mail.ReadWrite', 'Mail.Send', 'MailboxSettings.ReadWrite', 'offline_access'];
 const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
 
 export class OutlookAccountClient {

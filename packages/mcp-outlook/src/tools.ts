@@ -137,6 +137,81 @@ export function registerOutlookTools(server: McpServer, account: OutlookAccountC
         ).join('\n') || 'No mail folders found.');
     });
 
+    server.tool(`${accountPrefix}_create_folder`, {
+        displayName: z.string().min(1).max(255),
+        parentFolderId: z.string().optional().describe('Parent folder ID. Defaults to the mailbox root.'),
+    }, async ({ displayName, parentFolderId }) => {
+        const parentPath = parentFolderId
+            ? `/me/mailFolders/${encodeURIComponent(parentFolderId)}/childFolders`
+            : '/me/mailFolders';
+        const existing = await account.request<{ value: Array<{ id: string; displayName: string }> }>(
+            `${parentPath}?$top=100&$select=id,displayName`,
+        );
+        const matchingFolder = existing.value.find((folder) => folder.displayName.toLowerCase() === displayName.toLowerCase());
+        if (matchingFolder) {
+            return textResponse(`Folder "${matchingFolder.displayName}" already exists in ${account.config.email}\nFolder ID: ${matchingFolder.id}`);
+        }
+        const folder = await account.request<{ id: string; displayName: string }>(parentPath, undefined, {
+            method: 'POST',
+            body: JSON.stringify({ displayName, isHidden: false }),
+        });
+        return textResponse(`Created folder "${folder.displayName}" in ${account.config.email}\nFolder ID: ${folder.id}`);
+    });
+
+    server.tool(`${accountPrefix}_list_rules`, {}, async () => {
+        const rules = await account.request<{ value: Array<{
+            id: string;
+            displayName: string;
+            isEnabled: boolean;
+            sequence: number;
+            conditions?: { senderContains?: string[]; fromAddresses?: Array<{ emailAddress?: { address?: string } }> };
+            actions?: { moveToFolder?: string; delete?: boolean; permanentDelete?: boolean };
+        }> }>('/me/mailFolders/inbox/messageRules?$select=id,displayName,isEnabled,sequence,conditions,actions&$top=100');
+        return textResponse(rules.value.map((rule) =>
+            `${rule.displayName} | id=${rule.id} | enabled=${rule.isEnabled} | sequence=${rule.sequence} | senderContains=${(rule.conditions?.senderContains || []).join(',')} | from=${(rule.conditions?.fromAddresses || []).map((item) => item.emailAddress?.address).filter(Boolean).join(',')} | moveToFolder=${rule.actions?.moveToFolder || ''}`,
+        ).join('\n') || 'No inbox rules found.');
+    });
+
+    server.tool(`${accountPrefix}_create_domain_rule`, {
+        domain: z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i),
+        folderId: z.string().min(1),
+        displayName: z.string().min(1).max(255).optional(),
+    }, async ({ domain, folderId, displayName }) => {
+        const normalizedDomain = domain.toLowerCase().replace(/^@/, '');
+        const folder = await account.request<{ id: string; displayName: string }>(
+            `/me/mailFolders/${encodeURIComponent(folderId)}?$select=id,displayName`,
+        );
+        const rules = await account.request<{ value: Array<{ sequence: number }> }>(
+            '/me/mailFolders/inbox/messageRules?$select=sequence&$top=100',
+        );
+        const sequence = rules.value.reduce((highest, rule) => Math.max(highest, rule.sequence), -1) + 1;
+        const ruleName = displayName || `Move @${normalizedDomain} to ${folder.displayName}`;
+        const createdRule = await account.request<{ id: string; displayName: string; sequence: number }>(
+            '/me/mailFolders/inbox/messageRules',
+            undefined,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    displayName: ruleName,
+                    sequence,
+                    isEnabled: true,
+                    conditions: { senderContains: [`@${normalizedDomain}`] },
+                    actions: { moveToFolder: folder.id, stopProcessingRules: true },
+                }),
+            },
+        );
+        return textResponse(
+            `Created inbox rule "${createdRule.displayName}" for sender address containing @${normalizedDomain} in ${account.config.email}.\nRule ID: ${createdRule.id}\nDestination: ${folder.displayName} (${folder.id})\nApplies to new incoming messages; existing messages were not moved.`,
+        );
+    });
+
+    server.tool(`${accountPrefix}_delete_rule`, {
+        ruleId: z.string().min(1),
+    }, async ({ ruleId }) => {
+        await account.request(`/me/mailFolders/inbox/messageRules/${encodeURIComponent(ruleId)}`, undefined, { method: 'DELETE' });
+        return textResponse(`Deleted Outlook inbox rule ${ruleId} from ${account.config.email}`);
+    });
+
     server.tool(`${accountPrefix}_read_message`, {
         messageId: z.string().min(1),
         includeBody: z.boolean().optional().default(true),
